@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Emergency Response Matching — Control &amp; Cluster Console</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body class="min-h-screen bg-slate-50 text-slate-900 pb-20">
+
+  <!-- Top Header -->
+  <header class="sticky top-0 z-30 bg-white border-b border-slate-200">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-lg bg-slate-900 text-white flex items-center justify-center font-semibold text-sm tracking-tight">
+            ER
+          </div>
+          <div>
+            <h1 class="text-base font-semibold text-slate-900 leading-tight">
+              Emergency Resource Matching System
+            </h1>
+            <p class="text-xs text-slate-500">
+              Distributed Sharded Storage · RabbitMQ Async Pipeline · Fault-Tolerant Coordinator
+            </p>
+          </div>
+        </div>
+
+        <!-- Refresh Controls -->
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="flex items-center gap-1.5 bg-slate-100 border border-slate-200 rounded-md px-2.5 py-1 text-xs text-slate-700">
+            <span id="poll-indicator" class="w-2 h-2 rounded-full bg-emerald-500 pulse-dot"></span>
+            <label for="poll-interval" class="font-medium text-slate-600">Auto-refresh</label>
+            <select id="poll-interval" class="bg-transparent font-medium text-slate-900 focus:outline-none cursor-pointer">
+              <option value="0">Off</option>
+              <option value="1000">1s</option>
+              <option value="2000" selected>2s</option>
+              <option value="5000">5s</option>
+            </select>
+          </div>
+          <button id="refresh-now-btn" type="button"
+            class="px-3 py-1.5 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 transition">
+            Refresh Now
+          </button>
+          <span id="last-updated" class="text-[11px] text-slate-400 font-mono-code">Never</span>
+        </div>
+      </div>
+
+      <!-- Service Pulse Bar -->
+      <div id="header-service-pills" class="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
+        <span class="px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50 text-slate-500">Checking cluster services…</span>
+      </div>
+
+      <!-- Navigation Tabs -->
+      <nav class="mt-3 -mb-3 flex gap-1 border-t border-slate-100 pt-2 overflow-x-auto" aria-label="Main views">
+        <button type="button" data-tab="requests"
+          class="tab-btn px-3.5 py-2 text-xs font-semibold rounded-t-md border-b-2 border-slate-900 text-slate-900 bg-slate-50 whitespace-nowrap">
+          Requests &amp; Async Demo <span id="tab-count-requests" class="ml-1 px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 font-mono-code text-[11px]">0</span>
+        </button>
+        <button type="button" data-tab="resources"
+          class="tab-btn px-3.5 py-2 text-xs font-semibold rounded-t-md border-b-2 border-transparent text-slate-500 hover:text-slate-800 whitespace-nowrap">
+          Resources &amp; Volunteers <span id="tab-count-resources" class="ml-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono-code text-[11px]">0</span>
+        </button>
+        <button type="button" data-tab="cluster"
+          class="tab-btn px-3.5 py-2 text-xs font-semibold rounded-t-md border-b-2 border-transparent text-slate-500 hover:text-slate-800 whitespace-nowrap flex items-center gap-1.5">
+          <span>Cluster, Sharding &amp; Fault Tolerance</span>
+          <span id="tab-cluster-dot" class="w-2 h-2 rounded-full bg-slate-300"></span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Degraded Shard Banner -->
+  <div id="degraded-banner" class="hidden bg-amber-50 border-b border-amber-200">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex items-center justify-between gap-3 text-xs text-amber-900">
+      <div class="flex items-center gap-2">
+        <span class="px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 font-semibold uppercase tracking-wide text-[10px]">Degraded</span>
+        <span id="degraded-banner-text">One or more storage shards are temporarily unavailable.</span>
+      </div>
+      <button type="button" id="degraded-goto-cluster" class="underline font-medium hover:text-amber-950">Inspect Cluster</button>
+    </div>
+  </div>
+
+  <!-- Main Workspace -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-5">
+
+    <!-- ================================================================ TAB 1: REQUESTS -->
+    <section id="panel-requests" class="space-y-5">
+      <!-- KPI Strip -->
+      <div id="requests-kpis" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3"></div>
+
+      <!-- Create Request + Burst Async Demo -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <!-- Create Emergency Request -->
+        <div class="bg-white border border-slate-200 rounded-lg p-4 shadow-sm">
+          <div class="flex items-center justify-between mb-3">
+            <div>
+              <h2 class="text-sm font-semibold text-slate-900">Create Emergency Request</h2>
+              <p class="text-xs text-slate-500">Stores in shard &amp; publishes to RabbitMQ (<code class="font-mono-code">POST /requests</code>)</p>
+            </div>
+            <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-mono-code text-[11px]">201 Created</span>
+          </div>
+
+          <form id="create-request-form" class="space-y-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label for="req-type" class="block text-xs font-medium text-slate-700 mb-1">Resource Type</label>
+                <select id="req-type" class="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900/15">
+                  <option value="water">water</option>
+                  <option value="food">food</option>
+                  <option value="medicine">medicine</option>
+                  <option value="transportation">transportation</option>
+                  <option value="shelter">shelter</option>
+                </select>
+              </div>
+              <div>
+                <span class="block text-xs font-medium text-slate-700 mb-1">Location Format</span>
+                <div class="inline-flex rounded-md border border-slate-300 bg-slate-50 p-0.5 w-full">
+                  <button type="button" id="req-loc-mode-name" data-loc-target="req" data-mode="name"
+                    class="flex-1 py-1 text-xs font-medium rounded bg-white text-slate-900 shadow-sm">Place Name</button>
+                  <button type="button" id="req-loc-mode-geo" data-loc-target="req" data-mode="geo"
+                    class="flex-1 py-1 text-xs font-medium rounded text-slate-600 hover:text-slate-900">Geo (lat/lon)</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Presets -->
+            <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span class="text-slate-500">Presets:</span>
+              <button type="button" class="city-preset px-2 py-0.5 rounded border border-slate-200 hover:bg-slate-100 text-slate-700"
+                data-target="req" data-name="Bengaluru" data-lat="12.97" data-lon="77.59">Bengaluru</button>
+              <button type="button" class="city-preset px-2 py-0.5 rounded border border-slate-200 hover:bg-slate-100 text-slate-700"
+                data-target="req" data-name="Mysuru" data-lat="12.30" data-lon="76.64">Mysuru</button>
+              <button type="button" class="city-preset px-2 py-0.5 rounded border border-slate-200 hover:bg-slate-100 text-slate-700"
+                data-target="req" data-name="Chennai" data-lat="13.08" data-lon="80.27">Chennai</button>
+            </div>
+
+            <!-- Place Name Input -->
+            <div id="req-loc-name-wrap">
+              <label for="req-loc-name" class="block text-xs font-medium text-slate-700 mb-1">Location Name</label>
+              <input id="req-loc-name" type="text" value="Bengaluru" placeholder="e.g. Mysuru"
+                class="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900/15" />
+            </div>
+
+            <!-- Geo Inputs -->
+            <div id="req-loc-geo-wrap" class="hidden grid grid-cols-3 gap-2">
+              <div>
+                <label for="req-loc-lat" class="block text-xs font-medium text-slate-700 mb-1">Latitude</label>
+                <input id="req-loc-lat" type="number" step="any" value="12.97"
+                  class="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-mono-code focus:outline-none focus:ring-2 focus:ring-slate-900/15" />
+              </div>
+              <div>
+                <label for="req-loc-lon" class="block text-xs font-medium text-slate-700 mb-1">Longitude</label>
+                <input id="req-loc-lon" type="number" step="any" value="77.59"
+                  class="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-mono-code focus:outline-none focus:ring-2 focus:ring-slate-900/15" />
+              </div>
+              <div>
+                <label for="req-loc-geo-name" class="block text-xs font-medium text-slate-700 mb-1">Label (opt)</label>
+                <input id="req-loc-geo-name" type="text" value="Bengaluru"
+                  class="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900/15" />
+              </div>
+            </div>
+
+            <div>
+              <label for="req-details" class="block text-xs font-medium text-slate-700 mb-1">Details</label>
+              <input id="req-details" type="text" value="Flooded street, 20 people need drinking water" placeholder="Emergency details…"
+                class="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900/15" />
+            </div>
+
+            <div class="flex items-center justify-between pt-1">
+              <span class="text-[11px] text-slate-500">Haversine max radius: 100 km</span>
+              <button type="submit"
+                class="px-3.5 py-1.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition">
+                Submit Request
+              </button>
+            </div>
+          </form>
+
+          <!-- 503 Broker Down Partial Save Helper -->
+          <div id="req-partial-save-box" class="hidden mt-3 p-3 rounded-md bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-2">
+            <div class="font-semibold">HTTP 503 — Request stored, but RabbitMQ broker unavailable</div>
+            <p id="req-partial-save-msg" class="text-amber-800"></p>
+            <div class="flex items-center gap-2">
+              <button type="button" id="req-partial-match-btn"
+                class="px-2.5 py-1 rounded bg-amber-900 hover:bg-amber-800 text-white font-medium">
+                Trigger Manual Match (Sync)
+              </button>
+              <button type="button" id="req-partial-view-btn"
+                class="px-2.5 py-1 rounded border border-amber-300 bg-white hover:bg-amber-100 text-amber-900 font-medium">
+                Inspect Request
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Burst Submit (Async RabbitMQ Demo) -->
+        <div class="bg-white border border-slate-200 rounded-lg p-4 shadow-sm flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-3">
+              <div>
+                <h2 class="text-sm font-semibold text-slate-900">Burst Submit (RabbitMQ Async Demo)</h2>
+                <p class="text-xs text-slate-500">Concurrent requests processed asynchronously by Matching Service workers</p>
+              </div>
+              <span class="px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-mono-code text-[11px]">Async Queue</span>
+            </div>
+
+            <form id="burst-form" class="space-y-3">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label for="burst-count" class="block text-xs font-medium text-slate-700 mb-1">Batch Size (N)</label>
+                  <input id="burst-count" type="number" min="1" max="100" value="12"
+                    class="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-mono-code focus:outline-none focus:ring-2 focus:ring-slate-900/15" />
+                </div>
+                <div>
+                  <label for="burst-type" class="block text-xs font-medium text-slate-700 mb-1">Type</label>
+                  <select id="burst-type" class="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900/15">
+                    <option value="water">water</option>
+                    <option value="food">food</option>
+                    <option value="medicine">medicine</option>
+                    <option value="transportation">transportation</option>
+                    <option value="shelter">shelter</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="burst-loc-strategy" class="block text-xs font-medium text-slate-700 mb-1">Cities</label>
+                  <select id="burst-loc-strategy" class="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900/15">
+                    <option value="round_robin">Round-robin (3 cities)</option>
+                    <option value="Bengaluru">Bengaluru only</option>
+                    <option value="Mysuru">Mysuru only</option>
+                    <option value="Chennai">Chennai only</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span class="text-slate-500">Quick N:</span>
+                <button type="button" data-burst-n="5" class="burst-preset px-2 py-0.5 rounded border border-slate-200 hover:bg-slate-100 font-mono-code">5</button>
+                <button type="button" data-burst-n="12" class="burst-preset px-2 py-0.5 rounded border border-slate-200 hover:bg-slate-100 font-mono-code">12</button>
+                <button type="button" data-burst-n="25" class="burst-preset px-2 py-0.5 rounded border border-slate-200 hover:bg-slate-100 font-mono-code">25</button>
+                <button type="button" data-burst-n="40" class="burst-preset px-2 py-0.5 rounded border border-slate-200 hover:bg-slate-100 font-mono-code">40</button>
+              </div>
+
+              <label class="flex items-start gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                <input id="burst-auto-resources" type="checkbox" checked class="mt-0.5 rounded border-slate-300" />
+                <span>
+                  Auto-register <strong>N</strong> matching resources first
+                  <span class="block text-[11px] text-slate-500">Uncheck to watch RabbitMQ TTL retries (<code class="font-mono-code">requests.match.retry</code>) &rarr; <code class="font-mono-code">UNMATCHED</code> / DLQ</span>
+                </span>
+              </label>
+
+              <div class="flex items-center gap-2 pt-1">
+                <button id="burst-submit-btn" type="submit"
+                  class="px-3.5 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition">
+                  Run Burst Demo
+                </button>
+                <button id="burst-stop-btn" type="button" disabled
+                  class="px-3 py-1.5 rounded-md border border-slate-300 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 text-xs font-medium transition">
+                  Stop Tracking
+                </button>
+              </div>
+            </form>
+          </div>
+
+          <!-- Burst Live Telemetry -->
+          <div id="burst-telemetry" class="hidden mt-4 pt-3 border-t border-slate-200 space-y-2 text-xs"></div>
+        </div>
+      </div>
+
+      <!-- Requests List & Lookup -->
+      <div class="bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden">
+        <div class="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-sm font-semibold text-slate-900">Emergency Requests</h2>
+            <p class="text-xs text-slate-500">Scatter-gather read via Coordinator (<code class="font-mono-code">GET /requests</code>)</p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <!-- Lookup by ID -->
+            <form id="lookup-request-form" class="flex items-center gap-1.5">
+              <input id="lookup-request-id" type="text" placeholder="Lookup request UUID…"
+                class="w-56 rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-mono-code focus:outline-none focus:ring-2 focus:ring-slate-900/15" />
+              <button type="submit"
+                class="px-2.5 py-1.5 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700">
+                Get by ID
+              </button>
+            </form>
+
+            <!-- Filters -->
+            <select id="filter-req-status" class="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs">
+              <option value="">All Statuses</option>
+              <option value="PENDING">PENDING</option>
+              <option value="MATCHED">MATCHED</option>
+              <option value="IN_PROGRESS">IN_PROGRESS</option>
+              <option value="COMPLETED">COMPLETED</option>
+              <option value="UNMATCHED">UNMATCHED</option>
+              <option value="CANCELLED">CANCELLED</option>
+            </select>
+            <select id="filter-req-type" class="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs">
+              <option value="">All Types</option>
+              <option value="water">water</option>
+              <option value="food">food</option>
+              <option value="medicine">medicine</option>
+              <option value="transportation">transportation</option>
+              <option value="shelter">shelter</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="min-w-full divide-y divide-slate-200 text-xs">
+            <thead class="bg-slate-50 text-slate-600 uppercase tracking-wider text-[10px]">
+              <tr>
+                <th class="px-3.5 py-2.5 text-left font-semibold">Request ID</th>
+                <th class="px-3.5 py-2.5 text-left font-semibold">Type</th>
+                <th class="px-3.5 py-2.5 text-left font-semibold">Location</th>
+                <th class="px-3.5 py-2.5 text-left font-semibold">Details</th>
+                <th class="px-3.5 py-2.5 text-left font-semibold">Status</th>
+                <th class="px-3.5 py-2.5 text-left font-semibold">Assigned Resource</th>
+                <th class="px-3.5 py-2.5 text-left font-semibold">Matcher / Dist</th>
+                <th class="px-3.5 py-2.5 text-left font-semibold">Created</th>
+                <th class="px-3.5 py-2.5 text-right font-semibold">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="requests-table-body" class="divide-y divide-slate-100 bg-white">
+              <tr><td colspan="9" class="px-4 py-8 text-center text-slate-400">Loading requests…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ TAB 2: RESOURCES -->
+    <section id="panel-resources" class="hidden space-y-5">
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <!-- Register Resource -->
+        <div class="bg-white border border-slate-200 rounded-lg p-4 shadow-sm">
+          <div class="flex items-center justify-between mb-3">
+            <div>
+              <h2 class="text-sm font-semibold text-slate-900">Register Resource / Volunteer</h2>
+              <p class="text-xs text-slate-500"><code class="font-mono-code">POST /resources</code></p>
+            </div>
+            <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-mono-code text-[11px]">201 Created</span>
+          </div>
+
+          <form id="create-resource-form" class="space-y-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label for="res-type" class="block text-xs font-medium text-slate-700 mb-1">Type</label>
+                <select id="res-type" class="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                  <option value="water">water</option>
+                  <option value="food">food</option>
+                  <option value="medicine">medicine</option>
+                  <option value="transportation">transportation</option>
+                  <option value="shelter">shelter</option>
+                </select>
+              </div>
+              <div>
+                <label for="res-name" class="block text-xs font-medium text-slate-700 mb-1">Name / Label (optional)</label>
+                <input id="res-name" type="text" value="NGO Water Tanker" placeholder="Volunteer / unit name"
+                  class="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs" />
+              </div>
+            </div>
+
+            <div>
+              <span class="block text-xs font-medium text-slate-700 mb-1">Location Format</span>
+              <div class="inline-flex rounded-md border border-slate-300 bg-slate-50 p-0.5 w-full">
+                <button type="button" id="res-loc-mode-name" data-loc-target="res" data-mode="name"
+                  class="flex-1 py-1 text-xs font-medium rounded bg-white text-slate-900 shadow-sm">Place Name</button>
+                <button type="button" id="res-loc-mode-geo" data-loc-target="res" data-mode="geo"
+                  class="flex-1 py-1 text-xs font-medium rounded text-slate-600 hover:text-slate-900">Geo (lat/lon)</button>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span class="text-slate-500">Presets:</span>
+              <button type="button" class="city-preset px-2 py-0.5 rounded border border-slate-200 hover:bg-slate-100 text-slate-700"
+                data-target="res" data-name="Bengaluru" data-lat="12.96" data-lon="77.60">Bengaluru (12.96, 77.60)</button>
+              <button type="button" class="city-preset px-2 py-0.5 rounded border border-slate-200 hover:bg-slate-100 text-slate-700"
+                data-target="res" data-name="Mysuru" data-lat="12.30" data-lon="76.64">Mysuru</button>
+              <button type="button" class="city-preset px-2 py-0.5 rounded border border-slate-200 hover:bg-slate-100 text-slate-700"
+                data-target="res" data-name="Chennai" data-lat="13.08" data-lon="80.27">Chennai</button>
+            </div>
+
+            <div id="res-loc-name-wrap">
+              <label for="res-loc-name" class="block text-xs font-medium text-slate-700 mb-1">Location Name</label>
+              <input id="res-loc-name" type="text" value="Bengaluru"
+                class="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs" />
+            </div>
+
+            <div id="res-loc-geo-wrap" class="hidden grid grid-cols-3 gap-2">
+              <div>
+                <label for="res-loc-lat" class="block text-xs font-medium text-slate-700 mb-1">Latitude</label>
+                <input id="res-loc-lat" type="number" step="any" value="12.96"
+                  class="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-mono-code" />
+              </div>
+              <div>
+                <label for="res-loc-lon" class="block text-xs font-medium text-slate-700 mb-1">Longitude</label>
+                <input id="res-loc-lon" type="number" step="any" value="77.60"
+                  class="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-mono-code" />
+              </div>
+              <div>
+                <label for="res-loc-geo-name" class="block text-xs font-medium text-slate-700 mb-1">Label (opt)</label>
+                <input id="res-loc-geo-name" type="text" value="Bengaluru"
+                  class="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs" />
+              </div>
+            </div>
+
+            <label class="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none pt-1">
+              <input id="res-availability" type="checkbox" checked class="rounded border-slate-300" />
+              <span>Available immediately (<code class="font-mono-code">status: AVAILABLE</code>)</span>
+            </label>
+
+            <div class="pt-1 flex justify-end">
+              <button type="submit"
+                class="px-3.5 py-1.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition">
+                Register Resource
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Resource Summary & ID Lookup -->
+        <div class="lg:col-span-2 bg-white border border-slate-200 rounded-lg p-4 shadow-sm flex flex-col justify-between space-y-4">
+          <div>
+            <h2 class="text-sm font-semibold text-slate-900">Resource Inventory Overview</h2>
+            <p class="text-xs text-slate-500 mb-3">Live availability breakdown &amp; CAS assignment lock protection</p>
+            <div id="resources-summary" class="grid grid-cols-2 sm:grid-cols-4 gap-3"></div>
+          </div>
+
+          <div class="pt-3 border-t border-slate-200">
+            <label for="lookup-resource-id" class="block text-xs font-medium text-slate-700 mb-1.5">
+              Retrieve Resource by ID (<code class="font-mono-code">GET /resources/{id}</code>)
+            </label>
+            <form id="lookup-resource-form" class="flex flex-wrap items-center gap-2">
+              <input id="lookup-resource-id" type="text" placeholder="Enter resource UUID…"
+                class="flex-1 min-w-[220px] rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-mono-code focus:outline-none focus:ring-2 focus:ring-slate-900/15" />
+              <button type="submit"
+                class="px-3 py-1.5 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700">
+                Get Resource
+              </button>
+            </form>
+            <p class="mt-2 text-[11px] text-slate-500">
+              Note: Resources in <code class="font-mono-code">ASSIGNED</code> state are protected by Coordinator CAS locks and cannot be manually flipped until the owning request completes, cancels, or re-queues (<code class="font-mono-code">409 Conflict</code>).
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Resources Table -->
+      <div class="bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden">
+        <div class="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-sm font-semibold text-slate-900">Registered Resources &amp; Volunteers</h2>
+            <p class="text-xs text-slate-500">Scatter-gather read (<code class="font-mono-code">GET /resources</code>)</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <select id="filter-res-status" class="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs">
+              <option value="">All Statuses</option>
+              <option value="AVAILABLE">AVAILABLE</option>
+              <option value="ASSIGNED">ASSIGNED</option>
+              <option value="UNAVAILABLE">UNAVAILABLE</option>
+            </select>
+            <select id="filter-res-type" class="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs">
+              <option value="">All Types</option>
+              <option value="water">water</option>
+              <option value="food">food</option>
+              <option value="medicine">medicine</option>
+              <option value="transportation">transportation</option>
+              <option value="shelter">shelter</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="min-w-full divide-y divide-slate-200 text-xs">
+            <thead class="bg-slate-50 text-slate-600 uppercase tracking-wider text-[10px]">
+              <tr>
+                <th class="px-3.5 py-2.5 text-left font-semibold">Resource ID</th>
+                <th class="px-3.5 py-2.5 text-left font-semibold">Name</th>
+                <th class="px-3.5 py-2.5 text-left font-semibold">Type</th>
+                <th class="px-3.5 py-2.5 text-left font-semibold">Location</th>
+                <th class="px-3.5 py-2.5 text-left font-semibold">Availability</th>
+                <th class="px-3.5 py-2.5 text-left font-semibold">Status</th>
+                <th class="px-3.5 py-2.5 text-left font-semibold">Assigned Request</th>
+                <th class="px-3.5 py-2.5 text-left font-semibold">Created</th>
+                <th class="px-3.5 py-2.5 text-right font-semibold">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="resources-table-body" class="divide-y divide-slate-100 bg-white">
+              <tr><td colspan="9" class="px-4 py-8 text-center text-slate-400">Loading resources…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ TAB 3: CLUSTER MONITOR -->
+    <section id="panel-cluster" class="hidden space-y-5">
+      <!-- Shard & Replica Topology Grid -->
+      <div class="bg-white border border-slate-200 rounded-lg p-4 shadow-sm space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-semibold text-slate-900">Storage Shards &amp; Replica Health (Read-Only)</h2>
+            <p class="text-xs text-slate-500">
+              Live data from <code class="font-mono-code">GET /admin/nodes</code> &amp; <code class="font-mono-code">GET /admin/shards</code> · Heartbeat timeout: 4.0s · Incarnation &amp; read-gating tracked
+            </p>
+          </div>
+          <div class="flex items-center gap-2 text-[11px] text-slate-500">
+            <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-emerald-500"></span>alive</span>
+            <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-amber-500"></span>syncing / joining</span>
+            <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-rose-500"></span>dead</span>
+          </div>
+        </div>
+
+        <div id="shards-grid" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="p-6 text-center text-xs text-slate-400 col-span-3">Loading shard topology…</div>
+        </div>
+      </div>
+
+      <!-- Distribution & Route Inspector -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <!-- Data Distribution + Failure Verification Helpers -->
+        <div class="bg-white border border-slate-200 rounded-lg p-4 shadow-sm space-y-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-sm font-semibold text-slate-900">Shard Key Distribution (<code class="font-mono-code">md5(key) mod 3</code>)</h2>
+              <p class="text-xs text-slate-500">Highest live replica key counts per shard + fault-tolerance verification helpers</p>
+            </div>
+          </div>
+
+          <div id="distribution-bars" class="space-y-3"></div>
+
+          <div class="pt-3 border-t border-slate-200 space-y-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" id="seed-demo-btn"
+                class="px-3 py-1.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition">
+                Seed 15 Pairs (30 Keys)
+              </button>
+              <button type="button" id="verify-keys-btn"
+                class="px-3 py-1.5 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 transition">
+                Verify All Visible Keys Readable
+              </button>
+            </div>
+            <div id="cluster-helper-output" class="hidden p-2.5 rounded-md bg-slate-50 border border-slate-200 text-xs font-mono-code text-slate-700"></div>
+          </div>
+        </div>
+
+        <!-- Key Route & Quorum-Read Inspector -->
+        <div class="bg-white border border-slate-200 rounded-lg p-4 shadow-sm space-y-3">
+          <div>
+            <h2 class="text-sm font-semibold text-slate-900">Key Route &amp; Quorum-Read Inspector</h2>
+            <p class="text-xs text-slate-500">
+              Calls <code class="font-mono-code">GET /admin/route/{key}</code> &amp; read-only Coordinator <code class="font-mono-code">GET /internal/data/{key}</code>
+            </p>
+          </div>
+
+          <form id="route-inspect-form" class="flex flex-wrap items-center gap-2">
+            <input id="route-key-input" type="text" placeholder="req:<uuid> or res:<uuid>"
+              class="flex-1 min-w-[200px] rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-mono-code focus:outline-none focus:ring-2 focus:ring-slate-900/15" />
+            <button type="submit"
+              class="px-3 py-1.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition">
+              Inspect Route
+            </button>
+          </form>
+
+          <div class="flex flex-wrap gap-1.5 text-[11px]">
+            <button type="button" id="route-fill-req" class="px-2 py-0.5 rounded border border-slate-200 hover:bg-slate-100 text-slate-700">Use Latest Request</button>
+            <button type="button" id="route-fill-res" class="px-2 py-0.5 rounded border border-slate-200 hover:bg-slate-100 text-slate-700">Use Latest Resource</button>
+          </div>
+
+          <div id="route-inspect-result" class="p-3 rounded-md bg-slate-50 border border-slate-200 text-xs text-slate-500">
+            Enter a key (e.g. <code class="font-mono-code">req:&lt;uuid&gt;</code>) or click <strong>Route</strong> on any table row.
+          </div>
+        </div>
+      </div>
+
+      <!-- Microservices + Load Balancing Probe + RabbitMQ Queues -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <!-- Microservice Health & Pod Load Balancing -->
+        <div class="bg-white border border-slate-200 rounded-lg p-4 shadow-sm space-y-3">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-sm font-semibold text-slate-900">Microservices &amp; Pod Scaling Probe</h2>
+              <p class="text-xs text-slate-500">Health/readiness probes across Request Service, Matching Service, and Coordinator</p>
+            </div>
+            <button type="button" id="lb-probe-btn"
+              class="px-2.5 py-1.5 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700">
+              Probe Load Balancing (8&times;)
+            </button>
+          </div>
+
+          <div id="services-health-list" class="space-y-2 text-xs"></div>
+          <div id="lb-probe-result" class="hidden p-2.5 rounded-md bg-slate-50 border border-slate-200 text-xs space-y-1.5"></div>
+        </div>
+
+        <!-- RabbitMQ Queues -->
+        <div class="bg-white border border-slate-200 rounded-lg p-4 shadow-sm space-y-3">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-sm font-semibold text-slate-900">RabbitMQ Queue Telemetry (Read-Only)</h2>
+              <p class="text-xs text-slate-500">Exchange <code class="font-mono-code">emergency</code> · Work, 5s TTL Retry &amp; DLQ queues</p>
+            </div>
+            <a href="http://localhost:15672" target="_blank" rel="noopener noreferrer"
+              class="text-xs font-medium text-blue-600 hover:underline">
+              RabbitMQ UI &nearr;
+            </a>
+          </div>
+
+          <div id="mq-queues-panel" class="text-xs">
+            <div class="text-slate-400 py-4 text-center">Loading RabbitMQ queues…</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Topology Transition Timeline -->
+      <div class="bg-white border border-slate-200 rounded-lg p-4 shadow-sm space-y-3">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-sm font-semibold text-slate-900">Live Topology &amp; Recovery Event Timeline</h2>
+            <p class="text-xs text-slate-500">Automatically records node <code class="font-mono-code">alive &rarr; dead &rarr; joining &rarr; syncing &rarr; alive</code>, primary failover &amp; boot incarnation changes</p>
+          </div>
+          <button type="button" id="clear-timeline-btn"
+            class="px-2.5 py-1 rounded border border-slate-200 hover:bg-slate-50 text-xs text-slate-600">
+            Clear
+          </button>
+        </div>
+        <div id="topology-timeline" class="max-h-52 overflow-y-auto divide-y divide-slate-100 text-xs">
+          <div class="py-3 text-slate-400">Observing cluster state…</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Toast Stack -->
+  <div id="toast-container" class="fixed top-20 right-4 z-50 space-y-2 max-w-sm w-full pointer-events-none"></div>
+
+  <!-- Detail Modal (Request / Resource Inspector) -->
+  <div id="detail-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4">
+    <div class="bg-white border border-slate-200 rounded-lg shadow-xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+      <div class="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+        <h3 id="modal-title" class="text-sm font-semibold text-slate-900">Details</h3>
+        <button type="button" id="modal-close-btn" class="px-2 py-1 rounded text-xs text-slate-500 hover:bg-slate-100">Close &times;</button>
+      </div>
+      <div id="modal-body" class="p-4 overflow-y-auto space-y-4 text-xs"></div>
+    </div>
+  </div>
+
+  <!-- Bottom Collapsible Live API Activity Console Drawer -->
+  <div id="api-console" class="fixed bottom-0 inset-x-0 z-40 bg-white border-t border-slate-300 shadow-lg">
+    <div id="console-toggle-bar" class="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex items-center justify-between gap-3 cursor-pointer hover:bg-slate-50 select-none">
+      <div class="flex items-center gap-2.5 text-xs">
+        <span class="font-semibold text-slate-800">Live API Activity Log</span>
+        <span id="console-count" class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 font-mono-code text-[11px]">0</span>
+        <span id="console-latest" class="text-slate-500 font-mono-code truncate max-w-md">No calls yet</span>
+      </div>
+      <button type="button" id="console-toggle-btn" class="text-xs font-medium text-slate-600 hover:text-slate-900">
+        Expand &uarr;
+      </button>
+    </div>
+
+    <div id="console-drawer" class="hidden border-t border-slate-200 bg-slate-50">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 py-2 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-white text-xs">
+        <div class="flex flex-wrap items-center gap-3">
+          <label class="flex items-center gap-1.5 text-slate-700 cursor-pointer">
+            <input id="console-hide-polls" type="checkbox" checked class="rounded border-slate-300" />
+            <span>Hide auto-poll requests</span>
+          </label>
+          <select id="console-filter" class="rounded border border-slate-300 bg-white px-2 py-1 text-xs">
+            <option value="all">All Statuses</option>
+            <option value="2xx">2xx Success</option>
+            <option value="4xx">4xx Client / Conflict</option>
+            <option value="5xx">5xx / Network Error</option>
+          </select>
+        </div>
+        <button type="button" id="console-clear-btn" class="px-2.5 py-1 rounded border border-slate-300 hover:bg-slate-50 text-xs text-slate-700">
+          Clear Log
+        </button>
+      </div>
+      <div id="console-entries" class="max-w-7xl mx-auto px-4 sm:px-6 py-2 max-h-72 overflow-y-auto space-y-1.5 text-xs"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

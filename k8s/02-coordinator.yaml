@@ -1,0 +1,26 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: coordinator, namespace: emergency}
+spec:
+  replicas: 1          # Single coordinator is used so writes and CAS are serialized; Recreate avoids overlap during rollout.
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: coordinator}}
+  template:
+    metadata: {labels: {app: coordinator}}
+    spec:
+      containers:
+      - name: coordinator
+        image: emergency/coordinator:1.0
+        imagePullPolicy: IfNotPresent
+        ports: [{containerPort: 8000}]
+        env: [{name: SHARD_COUNT, value: "3"}, {name: HEARTBEAT_TIMEOUT, value: "4"}]
+        readinessProbe: {httpGet: {path: /ready, port: 8000}, periodSeconds: 3}
+        livenessProbe: {httpGet: {path: /health, port: 8000}, initialDelaySeconds: 10, periodSeconds: 10}
+        resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: coordinator, namespace: emergency}
+spec:
+  selector: {app: coordinator}
+  ports: [{port: 8000, targetPort: 8000}]

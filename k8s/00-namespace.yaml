@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: emergency}
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: rabbitmq-credentials, namespace: emergency}
+type: Opaque
+stringData:
+  user: emergency
+  password: emergency123
+  url: amqp://emergency:emergency123@rabbitmq:5672/%2F

@@ -1,0 +1,86 @@
+# Stack is started via docker compose up --build -d (API on :8080, RabbitMQ UI on :15672).
+name: emergency
+x-app: &app
+  restart: unless-stopped
+  depends_on:
+    rabbitmq: {condition: service_healthy}
+
+x-storage: &storage
+  image: emergency/storage:1.0
+  pull_policy: never
+  restart: unless-stopped
+  depends_on: [coordinator, shard0-a]
+
+services:
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    hostname: rabbitmq
+    environment: {RABBITMQ_DEFAULT_USER: emergency, RABBITMQ_DEFAULT_PASS: emergency123}
+    ports: ["5672:5672", "15672:15672"]
+    healthcheck: {test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"], interval: 5s, timeout: 10s, retries: 20}
+
+  coordinator:
+    image: emergency/coordinator:1.0
+    build: {context: ., dockerfile: coordinator/Dockerfile}
+    restart: unless-stopped
+    environment: {SHARD_COUNT: "3", HEARTBEAT_TIMEOUT: "4"}
+
+  request-service:
+    <<: *app
+    image: emergency/request-service:1.0
+    build: {context: ., dockerfile: request_service/Dockerfile}
+    environment:
+      COORDINATOR_URL: http://coordinator:8000
+      MATCHING_URL: http://matching-service:8000
+      RABBITMQ_URL: amqp://emergency:emergency123@rabbitmq:5672/%2F
+    ports: ["8080:8000"]
+
+  matching-service:          # Can be scaled with docker compose up -d --scale matching-service=3.
+    <<: *app
+    image: emergency/matching-service:1.0
+    build: {context: ., dockerfile: matching_service/Dockerfile}
+    environment:
+      COORDINATOR_URL: http://coordinator:8000
+      RABBITMQ_URL: amqp://emergency:emergency123@rabbitmq:5672/%2F
+      MATCH_DELAY_MS: "300"
+
+  shard0-a:
+    image: emergency/storage:1.0
+    build: {context: ., dockerfile: storage/Dockerfile}
+    restart: unless-stopped
+    depends_on: [coordinator]
+    environment: {NODE_ID: shard0-a, SHARD_ID: "0", NODE_URL: "http://shard0-a:8000", COORDINATOR_URL: "http://coordinator:8000", HEARTBEAT_INTERVAL: "1"}
+
+  shard0-b:
+    <<: *storage
+    environment: {NODE_ID: shard0-b, SHARD_ID: "0", NODE_URL: "http://shard0-b:8000", COORDINATOR_URL: "http://coordinator:8000", HEARTBEAT_INTERVAL: "1"}
+
+  shard1-a:
+    <<: *storage
+    environment: {NODE_ID: shard1-a, SHARD_ID: "1", NODE_URL: "http://shard1-a:8000", COORDINATOR_URL: "http://coordinator:8000", HEARTBEAT_INTERVAL: "1"}
+
+  shard1-b:
+    <<: *storage
+    environment: {NODE_ID: shard1-b, SHARD_ID: "1", NODE_URL: "http://shard1-b:8000", COORDINATOR_URL: "http://coordinator:8000", HEARTBEAT_INTERVAL: "1"}
+
+  shard2-a:
+    <<: *storage
+    environment: {NODE_ID: shard2-a, SHARD_ID: "2", NODE_URL: "http://shard2-a:8000", COORDINATOR_URL: "http://coordinator:8000", HEARTBEAT_INTERVAL: "1"}
+
+  shard2-b:
+    <<: *storage
+    environment: {NODE_ID: shard2-b, SHARD_ID: "2", NODE_URL: "http://shard2-b:8000", COORDINATOR_URL: "http://coordinator:8000", HEARTBEAT_INTERVAL: "1"}
+
+  ui:
+    image: emergency/ui:1.0
+    build: {context: ., dockerfile: ui/Dockerfile}
+    restart: unless-stopped
+    depends_on: [request-service]
+    environment:
+      REQUEST_SERVICE_URL: http://request-service:8000
+      MATCHING_SERVICE_URL: http://matching-service:8000
+      COORDINATOR_URL: http://coordinator:8000
+      RABBITMQ_MGMT_URL: http://rabbitmq:15672
+      RABBITMQ_USER: emergency
+      RABBITMQ_PASS: emergency123
+    ports: ["3000:80"]

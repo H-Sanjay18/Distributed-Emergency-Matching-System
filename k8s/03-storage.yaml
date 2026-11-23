@@ -1,0 +1,119 @@
+apiVersion: v1
+kind: Service
+metadata: {name: shard0, namespace: emergency, labels: {app: storage, shard: "0"}}
+spec:
+  clusterIP: None                  # headless: stable per-pod DNS (shard0-0.shard0, shard0-1.shard0)
+  publishNotReadyAddresses: true   # Pods remain resolvable by peers and coordinator while syncing.
+  selector: {app: storage, shard: "0"}
+  ports: [{name: http, port: 8000}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: shard0, namespace: emergency}
+spec:
+  serviceName: shard0
+  replicas: 2                      # 1 primary + 1 replica per shard
+  podManagementPolicy: Parallel
+  selector: {matchLabels: {app: storage, shard: "0"}}
+  template:
+    metadata: {labels: {app: storage, shard: "0"}}
+    spec:
+      containers:
+      - name: storage
+        image: emergency/storage:1.0
+        imagePullPolicy: IfNotPresent
+        ports: [{containerPort: 8000}]
+        env:
+        - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+        - {name: NODE_ID, value: "$(POD_NAME)"}
+        - {name: SHARD_ID, value: "0"}
+        - {name: NODE_URL, value: "http://$(POD_NAME).shard0.emergency.svc.cluster.local:8000"}
+        - {name: COORDINATOR_URL, value: "http://coordinator:8000"}
+        - {name: HEARTBEAT_INTERVAL, value: "1"}
+        - {name: DATA_DIR, value: /data}
+        readinessProbe: {httpGet: {path: /internal/ready, port: 8000}, periodSeconds: 2}
+        livenessProbe: {httpGet: {path: /health, port: 8000}, initialDelaySeconds: 10, periodSeconds: 10}
+        volumeMounts: [{name: data, mountPath: /data}]
+        resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+      volumes:
+      - {name: data, emptyDir: {}}    # Ephemeral volume; recreated pods are restored via replica sync.
+---
+apiVersion: v1
+kind: Service
+metadata: {name: shard1, namespace: emergency, labels: {app: storage, shard: "1"}}
+spec:
+  clusterIP: None                  # headless: stable per-pod DNS (shard1-0.shard1, shard1-1.shard1)
+  publishNotReadyAddresses: true   # Pods remain resolvable by peers and coordinator while syncing.
+  selector: {app: storage, shard: "1"}
+  ports: [{name: http, port: 8000}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: shard1, namespace: emergency}
+spec:
+  serviceName: shard1
+  replicas: 2                      # 1 primary + 1 replica per shard
+  podManagementPolicy: Parallel
+  selector: {matchLabels: {app: storage, shard: "1"}}
+  template:
+    metadata: {labels: {app: storage, shard: "1"}}
+    spec:
+      containers:
+      - name: storage
+        image: emergency/storage:1.0
+        imagePullPolicy: IfNotPresent
+        ports: [{containerPort: 8000}]
+        env:
+        - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+        - {name: NODE_ID, value: "$(POD_NAME)"}
+        - {name: SHARD_ID, value: "1"}
+        - {name: NODE_URL, value: "http://$(POD_NAME).shard1.emergency.svc.cluster.local:8000"}
+        - {name: COORDINATOR_URL, value: "http://coordinator:8000"}
+        - {name: HEARTBEAT_INTERVAL, value: "1"}
+        - {name: DATA_DIR, value: /data}
+        readinessProbe: {httpGet: {path: /internal/ready, port: 8000}, periodSeconds: 2}
+        livenessProbe: {httpGet: {path: /health, port: 8000}, initialDelaySeconds: 10, periodSeconds: 10}
+        volumeMounts: [{name: data, mountPath: /data}]
+        resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+      volumes:
+      - {name: data, emptyDir: {}}    # Ephemeral volume; recreated pods are restored via replica sync.
+---
+apiVersion: v1
+kind: Service
+metadata: {name: shard2, namespace: emergency, labels: {app: storage, shard: "2"}}
+spec:
+  clusterIP: None                  # headless: stable per-pod DNS (shard2-0.shard2, shard2-1.shard2)
+  publishNotReadyAddresses: true   # Pods remain resolvable by peers and coordinator while syncing.
+  selector: {app: storage, shard: "2"}
+  ports: [{name: http, port: 8000}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: shard2, namespace: emergency}
+spec:
+  serviceName: shard2
+  replicas: 2                      # 1 primary + 1 replica per shard
+  podManagementPolicy: Parallel
+  selector: {matchLabels: {app: storage, shard: "2"}}
+  template:
+    metadata: {labels: {app: storage, shard: "2"}}
+    spec:
+      containers:
+      - name: storage
+        image: emergency/storage:1.0
+        imagePullPolicy: IfNotPresent
+        ports: [{containerPort: 8000}]
+        env:
+        - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+        - {name: NODE_ID, value: "$(POD_NAME)"}
+        - {name: SHARD_ID, value: "2"}
+        - {name: NODE_URL, value: "http://$(POD_NAME).shard2.emergency.svc.cluster.local:8000"}
+        - {name: COORDINATOR_URL, value: "http://coordinator:8000"}
+        - {name: HEARTBEAT_INTERVAL, value: "1"}
+        - {name: DATA_DIR, value: /data}
+        readinessProbe: {httpGet: {path: /internal/ready, port: 8000}, periodSeconds: 2}
+        livenessProbe: {httpGet: {path: /health, port: 8000}, initialDelaySeconds: 10, periodSeconds: 10}
+        volumeMounts: [{name: data, mountPath: /data}]
+        resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+      volumes:
+      - {name: data, emptyDir: {}}    # Ephemeral volume; recreated pods are restored via replica sync.

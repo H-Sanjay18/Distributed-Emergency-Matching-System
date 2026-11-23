@@ -1,0 +1,44 @@
+# Sourced by nginx:1.27-alpine /docker-entrypoint.sh before 20-envsubst-on-templates.sh
+
+: "${REQUEST_SERVICE_URL:=http://request-service:8000}"
+: "${MATCHING_SERVICE_URL:=http://matching-service:8000}"
+: "${COORDINATOR_URL:=http://coordinator:8000}"
+: "${RABBITMQ_MGMT_URL:=http://rabbitmq:15672}"
+
+# Search domains from /etc/resolv.conf are not appended by NGINX's built-in resolver;
+# bare hostnames are qualified when running in Kubernetes.
+_ui_search="$(awk '/^search[[:space:]]+/ {print $2; exit}' /etc/resolv.conf 2>/dev/null || true)"
+case "$_ui_search" in
+  *.svc.*)
+    _qualify_url() {
+      echo "$1" | sed -E "s#^(https?://)([^./:]+)(:[0-9]+|/|\$)#\1\2.${_ui_search}\3#"
+    }
+    REQUEST_SERVICE_URL="$(_qualify_url "$REQUEST_SERVICE_URL")"
+    MATCHING_SERVICE_URL="$(_qualify_url "$MATCHING_SERVICE_URL")"
+    COORDINATOR_URL="$(_qualify_url "$COORDINATOR_URL")"
+    RABBITMQ_MGMT_URL="$(_qualify_url "$RABBITMQ_MGMT_URL")"
+    ;;
+esac
+
+_ui_ns="$(awk '/^nameserver[[:space:]]+/ {print $2; exit}' /etc/resolv.conf 2>/dev/null || true)"
+case "$_ui_ns" in
+  *:*)
+    NGINX_RESOLVER_LINE="resolver [$_ui_ns] valid=5s;"
+    ;;
+  "")
+    NGINX_RESOLVER_LINE="# no nameserver found"
+    ;;
+  *)
+    NGINX_RESOLVER_LINE="resolver $_ui_ns valid=5s ipv6=off;"
+    ;;
+esac
+
+if [ -n "${RABBITMQ_USER:-}" ] && [ -n "${RABBITMQ_PASS:-}" ]; then
+  _ui_b64="$(printf '%s:%s' "$RABBITMQ_USER" "$RABBITMQ_PASS" | base64 | tr -d '\r\n')"
+  RABBITMQ_AUTH_HEADER_LINE="proxy_set_header Authorization \"Basic $_ui_b64\";"
+else
+  RABBITMQ_AUTH_HEADER_LINE="# rabbitmq basic auth not configured"
+fi
+
+export REQUEST_SERVICE_URL MATCHING_SERVICE_URL COORDINATOR_URL RABBITMQ_MGMT_URL NGINX_RESOLVER_LINE RABBITMQ_AUTH_HEADER_LINE
+unset _ui_ns _ui_b64 _ui_search

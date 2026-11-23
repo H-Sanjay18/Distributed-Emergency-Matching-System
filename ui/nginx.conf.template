@@ -1,0 +1,88 @@
+server {
+    listen 80;
+    server_name _;
+
+    ${NGINX_RESOLVER_LINE}
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_connect_timeout 5s;
+    proxy_read_timeout 30s;
+
+    location = /ui-health {
+        access_log off;
+        default_type application/json;
+        return 200 '{"status":"ok","service":"ui"}';
+    }
+
+    # Client-facing API routes -> request-service
+    location ~ ^/api/(requests|resources|match)(/.*)?$ {
+        set $req_upstream "${REQUEST_SERVICE_URL}";
+        rewrite ^/api(/.*)$ $1 break;
+        proxy_pass $req_upstream;
+    }
+
+    # Read-only admin & health routes -> request-service
+    location ~ ^/api/(admin/.*|health|ready)$ {
+        limit_except GET {
+            deny all;
+        }
+        set $req_upstream "${REQUEST_SERVICE_URL}";
+        rewrite ^/api(/.*)$ $1 break;
+        proxy_pass $req_upstream;
+    }
+
+    # Read-only health/readiness -> matching-service
+    location ~ ^/ops/matching/(health|ready)$ {
+        limit_except GET {
+            deny all;
+        }
+        set $match_upstream "${MATCHING_SERVICE_URL}";
+        rewrite ^/ops/matching(/.*)$ $1 break;
+        proxy_pass $match_upstream;
+    }
+
+    # Read-only health/readiness -> coordinator
+    location ~ ^/ops/coordinator/(health|ready)$ {
+        limit_except GET {
+            deny all;
+        }
+        set $coord_upstream "${COORDINATOR_URL}";
+        rewrite ^/ops/coordinator(/.*)$ $1 break;
+        proxy_pass $coord_upstream;
+    }
+
+    # Read-only quorum key lookup -> coordinator /internal/data/{key}
+    location ~ ^/ops/coordinator/data/(.+)$ {
+        limit_except GET {
+            deny all;
+        }
+        set $coord_upstream "${COORDINATOR_URL}";
+        rewrite ^/ops/coordinator/data/(.+)$ /internal/data/$1 break;
+        proxy_pass $coord_upstream;
+    }
+
+    # Read-only RabbitMQ queues inspection -> rabbitmq management API
+    location = /ops/mq/queues {
+        limit_except GET {
+            deny all;
+        }
+        set $mq_upstream "${RABBITMQ_MGMT_URL}";
+        rewrite ^/ops/mq/queues$ /api/queues break;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        ${RABBITMQ_AUTH_HEADER_LINE}
+        proxy_pass $mq_upstream;
+    }
+
+    location / {
+        add_header Cache-Control "no-cache";
+        try_files $uri $uri/ /index.html;
+    }
+}

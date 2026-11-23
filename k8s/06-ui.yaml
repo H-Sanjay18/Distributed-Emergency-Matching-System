@@ -1,0 +1,32 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: ui, namespace: emergency}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: ui}}
+  template:
+    metadata: {labels: {app: ui}}
+    spec:
+      containers:
+      - name: ui
+        image: emergency/ui:1.0
+        imagePullPolicy: IfNotPresent
+        ports: [{containerPort: 80}]
+        env:
+        - {name: REQUEST_SERVICE_URL, value: "http://request-service.emergency.svc.cluster.local:80"}
+        - {name: MATCHING_SERVICE_URL, value: "http://matching-service.emergency.svc.cluster.local:8000"}
+        - {name: COORDINATOR_URL, value: "http://coordinator.emergency.svc.cluster.local:8000"}
+        - {name: RABBITMQ_MGMT_URL, value: "http://rabbitmq.emergency.svc.cluster.local:15672"}
+        - {name: RABBITMQ_USER, valueFrom: {secretKeyRef: {name: rabbitmq-credentials, key: user, optional: true}}}
+        - {name: RABBITMQ_PASS, valueFrom: {secretKeyRef: {name: rabbitmq-credentials, key: password, optional: true}}}
+        readinessProbe: {httpGet: {path: /ui-health, port: 80}, periodSeconds: 3}
+        livenessProbe: {httpGet: {path: /ui-health, port: 80}, initialDelaySeconds: 5, periodSeconds: 10}
+        resources: {requests: {cpu: 25m, memory: 32Mi}, limits: {memory: 128Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: ui, namespace: emergency}
+spec:
+  type: NodePort
+  selector: {app: ui}
+  ports: [{name: http, port: 80, targetPort: 80, nodePort: 30081}]
